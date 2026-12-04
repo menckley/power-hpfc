@@ -47,7 +47,8 @@ def curve_day(curve_date: date, day: date) -> pd.Series:
 @st.cache_data(show_spinner=False, max_entries=32)
 def spot_window(day: date) -> pd.Series:
     """Day-ahead horaire réalisé du jour et des VOL_WINDOW jours précédents (index en heure locale)."""
-    s = archive.load_spot(MARKET, day - timedelta(days=VOL_WINDOW), day, TZ, hourly=True, root=DATA)
+    s = archive.load_spot(MARKET, day - timedelta(days=VOL_WINDOW), day, TZ, hourly=True, root=DATA,
+                          max_gap_days=archive.MAX_UNPUBLISHED_DAYS)    # jours non publiés : heures omises
     s.index = s.index.tz_convert(TZ)
     return s
 

@@ -33,6 +33,10 @@ BUCKETS = [(1, 1, "D+1"), (2, 7, "D+2 to D+7"), (8, 30, "D+8 to D+30"), (31, 90,
            (91, 365, "D+91 to D+365"), (366, 100_000, "beyond 1 year")]
 
 
+class NothingToCompare(DataNotFoundError):
+    """Aucun jour livré à comparer pour l'instant : situation normale au démarrage, pas une panne."""
+
+
 def out_dir(market: str, root=archive.DATA_ROOT):
     return partition_dir(root, "accuracy", market=market)
 
@@ -63,7 +67,9 @@ def daily_errors(cfg: HPFCConfig, root=archive.DATA_ROOT) -> pd.DataFrame:
     first = min(curves)
     if first >= last:
         return pd.DataFrame()
-    spot = archive.load_spot(market, first, last, tz, hourly=True, root=root)
+    # Jours non publiés par ENTSO-E tolérés : ces jours, incomplets, sont écartés ci-dessous.
+    spot = archive.load_spot(market, first, last, tz, hourly=True, root=root,
+                             max_gap_days=archive.MAX_UNPUBLISHED_DAYS)
     rows = []
     for d in curves:
         if d >= last:
@@ -125,7 +131,7 @@ def summary(df: pd.DataFrame, since: date | None = None) -> pd.DataFrame:
 def run(cfg: HPFCConfig, root=archive.DATA_ROOT) -> tuple[pd.DataFrame, pd.DataFrame]:
     df = daily_errors(cfg, root)
     if df.empty:
-        raise DataNotFoundError("aucun jour livré à comparer pour l'instant")
+        raise NothingToCompare("aucun jour livré à comparer pour l'instant")
     s = summary(df)
     d = out_dir(cfg.market, root)
     write_parquet(df, d / "daily.parquet")

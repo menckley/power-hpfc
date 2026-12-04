@@ -21,6 +21,9 @@ from marketdata.grid import check_grid, expected_grid, to_hourly
 from marketdata.store import partition_dir, read_parquet, write_parquet
 
 MTU_15MIN_START = date(2025, 10, 1)   # 1re livraison du day-ahead SDAC au pas de 15 min
+# Jours locaux qu'ENTSO-E peut ne jamais publier dans un mois passé (ex. 2026-11-21) : tolérés
+# jusqu'à cette borne par mois, jamais interpolés (calcul quotidien, lecture de l'archive).
+MAX_UNPUBLISHED_DAYS = 3
 log = logging.getLogger("marketdata.entsoe")
 
 
