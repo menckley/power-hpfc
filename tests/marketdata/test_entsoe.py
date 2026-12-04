@@ -132,3 +132,21 @@ def test_horaire_ecarte_les_heures_incompletes_du_dernier_mois():
     with pytest.raises(DataNotFoundError):
         load_day_ahead_hourly(FakeClient(drop=slice(2 * 96, 3 * 96)), "FR", date(2026, 10, 1),
                               date(2026, 10, 6), TZ)
+
+
+def test_jour_non_publie_mois_anterieur_tolere_si_borne():
+    kw = dict(tolerate_last_month_gaps=True, max_past_gap_days=1)
+    s = load_day_ahead(FakeClient(drop=slice(2 * 96, 3 * 96)), "FR", date(2026, 10, 1),
+                       date(2026, 11, 5), TZ, **kw)
+    # 25 oct : 100 pas ; le FakeClient retire un jour par requête mensuelle (octobre et novembre)
+    assert len(s) == (31 + 5) * 96 + 4 - 2 * 96
+    with pytest.raises(DataNotFoundError):            # au-delà du plafond : refusé
+        load_day_ahead(FakeClient(drop=slice(2 * 96, 4 * 96)), "FR", date(2026, 10, 1),
+                       date(2026, 11, 5), TZ, **kw)
+
+
+def test_horaire_jour_non_publie_mois_anterieur():
+    h = load_day_ahead_hourly(FakeClient(drop=slice(2 * 96, 3 * 96)), "FR", date(2026, 10, 1),
+                              date(2026, 11, 5), TZ, tolerate_last_month_gaps=True,
+                              max_past_gap_days=1)
+    assert len(h) == (31 + 5) * 24 + 1 - 2 * 24
