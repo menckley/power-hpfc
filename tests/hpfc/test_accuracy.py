@@ -110,3 +110,23 @@ def test_rien_a_comparer(tmp_path, capsys):
     assert cli.main(["accuracy", "--root", str(tmp_path)]) == 0    # pas une erreur pour le workflow
     assert "non calculée" in capsys.readouterr().out
     assert not (accuracy.out_dir("FR", tmp_path) / "daily.parquet").exists()
+
+
+def test_jour_non_publie_par_entsoe(arch):
+    """Un jour jamais publié (cas du 21/11/2026) n'empêche pas la mesure : il est seulement omis."""
+    path = partition_dir(arch, "entsoe/day_ahead", market="FR", month="2026-10") / "day_ahead.parquet"
+    s = pd.read_parquet(path)["price"]
+    write_parquet(s[s.index.tz_convert(TZ).date != date(2026, 10, 12)], path)
+    df = accuracy.daily_errors(load_config("FR"), arch)
+    assert date(2026, 10, 12) not in set(df["delivery_date"])
+    assert len(df[df["curve_date"] == date(2026, 10, 1)]) == 25
+
+
+def test_panne_de_donnees_signalee(arch, capsys):
+    """Une donnée incohérente n'est pas « rien à comparer » : la ligne de commande échoue (l'étape du
+    workflow passe au rouge) au lieu de se taire, comme le 04/12/2026 avec le jour non publié."""
+    path = partition_dir(arch, "entsoe/day_ahead", market="FR", month="2026-10") / "day_ahead.parquet"
+    s = pd.read_parquet(path)["price"]
+    write_parquet(pd.concat([s, s.iloc[:3]]).sort_index(), path)     # horodatages en double
+    with pytest.raises(DataNotFoundError):
+        cli.main(["accuracy", "--root", str(arch)])

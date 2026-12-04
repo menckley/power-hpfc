@@ -10,17 +10,19 @@ data/
 from __future__ import annotations
 
 import json
+import logging
 from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
 
 from marketdata import DataNotFoundError
-from marketdata.entsoe import MTU_15MIN_START
+from marketdata.entsoe import MAX_UNPUBLISHED_DAYS, MTU_15MIN_START  # noqa: F401 (réexporté)
 from marketdata.grid import check_grid, expected_grid, to_hourly
 from marketdata.store import partition_dir, read_parquet, write_parquet
 
 DATA_ROOT = Path(__file__).resolve().parents[2] / "data"
+log = logging.getLogger("hpfc.archive")
 
 
 def _d(x) -> date:
@@ -181,9 +183,16 @@ def load_curve_metadata(market: str, pricing_date, root: Path = DATA_ROOT) -> di
 
 
 # ---------------------------------------------------------------- spot ENTSO-E (lecture seule)
-def load_spot(market: str, start, end, tz: str, hourly: bool = True, root: Path = DATA_ROOT) -> pd.Series:
+def load_spot(market: str, start, end, tz: str, hourly: bool = True, root: Path = DATA_ROOT,
+              max_gap_days: int = 0) -> pd.Series:
     """Spot day-ahead archivé sur [start, end] (jours locaux), sans appel à l'API.
-    Erreur si la période n'est pas entièrement archivée."""
+    Erreur si la période n'est pas entièrement archivée.
+
+    Avec `max_gap_days` > 0 (en général `MAX_UNPUBLISHED_DAYS`), chaque mois peut manquer d'au plus
+    ce nombre de jours locaux (jours jamais publiés par ENTSO-E) : les pas absents, et en horaire les
+    heures incomplètes, sont omis du résultat, jamais interpolés. L'appelant doit tolérer ces trous.
+    Doublons, pas en trop, NaN et mois non archivés restent des erreurs. Par défaut : contrôle strict.
+    """
     start, end = _d(start), _d(end)
     base = partition_dir(root, "entsoe/day_ahead", market=market)
     parts, m = [], date(start.year, start.month, 1)
@@ -199,13 +208,42 @@ def load_spot(market: str, start, end, tz: str, hourly: bool = True, root: Path 
     s = s[(s.index >= t0) & (s.index < t1)]
     switch_day = MTU_15MIN_START
     switch = pd.Timestamp(switch_day, tz=tz).tz_convert("UTC")
-    regimes = [r for r in (s[s.index < switch], s[s.index >= switch]) if len(r)]
-    if hourly:
+    label = f"spot archivé {market}"
+    spans = [(start, min(end, switch_day - timedelta(days=1)), "h"), (max(start, switch_day), end, "15min")]
+    grids = [expected_grid(a, b, tz, f) for a, b, f in spans if a <= b]
+    native = grids[0].append(grids[1:]) if len(grids) > 1 else grids[0]
+    lost = _tolerated_gaps(s, native, tz, max_gap_days, label) if max_gap_days else native[:0]
+    if not hourly:
+        check_grid(s, native.difference(lost), label)
+        return s.rename("price")
+    if not len(lost):
+        regimes = [r for r in (s[s.index < switch], s[s.index >= switch]) if len(r)]
         s = pd.concat([to_hourly(r) for r in regimes]).sort_index()
-        check_grid(s, expected_grid(start, end, tz, "h"), f"spot archivé {market}")
-    else:
-        spans = [(start, min(end, switch_day - timedelta(days=1)), "h"), (max(start, switch_day), end, "15min")]
-        expected = [expected_grid(a, b, tz, f) for a, b, f in spans if a <= b]
-        check_grid(s, expected[0].append(expected[1:]) if len(expected) > 1 else expected[0],
-                   f"spot archivé {market}")
-    return s.rename("price")
+        check_grid(s, expected_grid(start, end, tz, "h"), label)
+        return s.rename("price")
+    # Trous tolérés : grille native contrôlée d'abord, puis heures complètes seulement.
+    check_grid(s, native.difference(lost), label)
+    per_hour = pd.Series(native.floor("h")).value_counts()
+    n = s.groupby(s.index.floor("h")).transform("size")
+    full = s[n.to_numpy() == per_hour.reindex(s.index.floor("h")).to_numpy()]
+    hourly_s = full.resample("h").mean().dropna()
+    expected = expected_grid(start, end, tz, "h")
+    check_grid(hourly_s, expected.difference(lost.floor("h").unique()), label)
+    return hourly_s.rename("price")
+
+
+def _tolerated_gaps(s: pd.Series, native: pd.DatetimeIndex, tz: str, max_gap_days: int,
+                    label: str) -> pd.DatetimeIndex:
+    """Pas absents de `s`, si chaque mois en manque au plus `max_gap_days` jours locaux ; sinon erreur."""
+    lost = native.difference(s.index)
+    if not len(lost):
+        return lost
+    days = pd.Series(lost.tz_convert(tz).normalize().unique())
+    per_month = days.groupby(days.dt.strftime("%Y-%m")).size()
+    if (per_month > max_gap_days).any():
+        worst = per_month.idxmax()
+        raise DataNotFoundError(f"{label} : {int(per_month.max())} jour(s) manquant(s) en {worst} "
+                                f"(au plus {max_gap_days} tolérés)")
+    log.warning("%s : %d pas non publiés tolérés (%s), omis sans interpolation", label, len(lost),
+                ", ".join(f"{d:%Y-%m-%d}" for d in days))
+    return lost

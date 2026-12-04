@@ -146,9 +146,10 @@ def main(argv=None) -> int:
     if args.cmd == "accuracy":
         try:
             df, summ = accuracy.run(load_config(args.market), root)
-        except DataNotFoundError as e:          # pas encore de jour livré : rien à écrire, pas une erreur
+        except accuracy.NothingToCompare as e:  # pas encore de jour livré : rien à écrire, pas une erreur
             print(f"Précision non calculée : {e}")
             return 0
+        # Toute autre donnée manquante ou incohérente est une panne : l'étape échoue et l'alerte part.
         print(f"Précision HPFC {args.market} : {len(df)} couples (courbe, jour livré), "
               f"{df['curve_date'].nunique()} courbes, jusqu'au {df['delivery_date'].max()}")
         print(summ.drop(columns=["first_delivery", "last_delivery"], errors="ignore").round(2).to_string())

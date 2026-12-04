@@ -18,7 +18,7 @@ from hpfc.constraints import check_coverage, independent_constraints
 from hpfc.shape import fit_shape
 from hpfc.validation import check_no_arbitrage, monthly_summary
 from marketdata import DataNotFoundError, eex
-from marketdata.entsoe import load_day_ahead_hourly, make_client
+from marketdata.entsoe import MAX_UNPUBLISHED_DAYS, load_day_ahead_hourly, make_client
 
 METHOD = "E"
 log = logging.getLogger("hpfc.pipeline")
@@ -105,7 +105,7 @@ def run(market: str, pricing_date: date | None = None, *, today: date | None = N
         client = make_client(os.environ.get("ENTSOE_API_KEY", ""))
     spot = load_day_ahead_hourly(client, cfg.entsoe_area, cfg.history_start, session, cfg.tz,
                                  root=root, market=cfg.market, tolerate_last_month_gaps=True,
-                                 max_past_gap_days=3)
+                                 max_past_gap_days=MAX_UNPUBLISHED_DAYS)
     hist = build_calendar(cfg, cfg.history_start, session, "h").join(spot)
     log.info("Estimation de la forme")
     model = fit_shape(hist, cfg, session)
