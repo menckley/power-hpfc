@@ -86,12 +86,15 @@ def fetch_day_ahead(client, area: str, start: date, end: date, tz: str,
 def load_day_ahead(client, area: str, start: date, end: date, tz: str,
                    root: str | None = None, market: str | None = None,
                    mtu_switch: date = MTU_15MIN_START,
-                   tolerate_last_month_gaps: bool = False) -> pd.Series:
+                   tolerate_last_month_gaps: bool = False,
+                   max_past_gap_days: int = 0) -> pd.Series:
     """Prix day-ahead [start, end] au pas natif, avec archive mensuelle facultative.
 
     Avec `tolerate_last_month_gaps`, les pas qu'ENTSO-E ne publie pas (et absents de l'archive)
     sont tolérés dans le DERNIER mois demandé seulement (mois en cours, non utilisé en calibration) :
-    ils sont signalés, jamais inventés, et retentés au prochain passage. Tout autre mois reste strict.
+    ils sont signalés, jamais inventés, et retentés au prochain passage. Tout autre mois reste strict,
+    sauf si `max_past_gap_days` > 0 : un mois antérieur peut alors manquer d'au plus ce nombre de
+    jours locaux (jour jamais publié par ENTSO-E) ; l'appelant doit écarter ces mois incomplets.
 
     Si `root` est fourni, chaque mois est archivé dans
     root/entsoe/day_ahead/market=<market>/month=AAAA-MM/day_ahead.parquet.
@@ -143,11 +146,13 @@ def load_day_ahead(client, area: str, start: date, end: date, tz: str,
                 fetched = pd.concat([fetched, old.loc[gap].astype(float)]).sort_index().rename("price")
                 fetched.index.name = "utc"
         expected_f = expected_grid(fetch_start, fetch_end, tz, native_freq(fetch_start, mtu_switch))
-        if tolerate_last_month_gaps and g[-1] == len(months) - 1:
-            lost = expected_f.difference(fetched.index)
-            if len(lost):
-                log.warning("ENTSO-E : %d pas non publiés dans le dernier mois, tolérés (1er : %s)",
-                            len(lost), lost[0])
+        lost = expected_f.difference(fetched.index)
+        if len(lost):
+            is_last = tolerate_last_month_gaps and g[-1] == len(months) - 1
+            lost_days = lost.tz_convert(tz).normalize().nunique()
+            if is_last or lost_days <= max_past_gap_days:
+                log.warning("ENTSO-E : %d pas non publiés (%d jour(s)) tolérés (1er : %s)",
+                            len(lost), lost_days, lost[0])
                 expected_f = expected_f[expected_f.isin(fetched.index)]
         check_grid(fetched, expected_f, f"ENTSO-E day-ahead {area} {fetch_start} -> {fetch_end}")
         for i in g:
@@ -166,18 +171,22 @@ def load_day_ahead(client, area: str, start: date, end: date, tz: str,
 def load_day_ahead_hourly(client, area: str, start: date, end: date, tz: str,
                           root: str | None = None, market: str | None = None,
                           mtu_switch: date = MTU_15MIN_START,
-                          tolerate_last_month_gaps: bool = False) -> pd.Series:
+                          tolerate_last_month_gaps: bool = False,
+                          max_past_gap_days: int = 0) -> pd.Series:
     """Comme load_day_ahead, puis agrégation horaire (moyenne des 4 quarts d'heure).
 
-    Avec `tolerate_last_month_gaps`, les heures incomplètes du dernier mois sont absentes du résultat.
+    Avec `tolerate_last_month_gaps` (ou `max_past_gap_days`), les heures incomplètes sont
+    absentes du résultat.
     """
     native = load_day_ahead(client, area, start, end, tz, root, market, mtu_switch,
-                            tolerate_last_month_gaps)
+                            tolerate_last_month_gaps, max_past_gap_days)
     switch_utc = pd.Timestamp(mtu_switch, tz=tz).tz_convert("UTC")
     regimes = [native[native.index < switch_utc], native[native.index >= switch_utc]]
     expected = expected_grid(start, end, tz, "h")
-    if tolerate_last_month_gaps:
-        last_month = pd.Timestamp(date(end.year, end.month, 1), tz=tz).tz_convert("UTC")
+    if tolerate_last_month_gaps or max_past_gap_days:
+        # Heures incomplètes écartées : dernier mois, ou tout mois si les trous passés sont tolérés.
+        last_month = (pd.Timestamp(date(end.year, end.month, 1), tz=tz).tz_convert("UTC")
+                      if not max_past_gap_days else pd.Timestamp("1900-01-01", tz="UTC"))
         parts = []
         for r, per_hour in zip(regimes, (1, 4)):
             if not len(r):

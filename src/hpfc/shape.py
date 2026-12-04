@@ -40,14 +40,10 @@ def calibration_months(hist: pd.DataFrame, cfg: HPFCConfig, pricing_date: date) 
     for s, e in cfg.excluded_periods:
         excluded |= (h["date"] >= s) & (h["date"] <= e)
     h = h[~excluded]
-    # Prix absents (ENTSO-E ne les publie pas encore) : tolérés dans le mois de la séance seulement ;
-    # ce mois, incomplet, est écarté de la calibration.
-    cur = pricing_date.year * 100 + pricing_date.month
-    ym_cur = h["year"] * 100 + h["month"] == cur
-    if h.loc[ym_cur, "price"].isna().any():
-        h = h[~ym_cur]
-    if h["price"].isna().any():
-        raise DataNotFoundError("prix manquants dans l'historique de calibration")
+    # Prix absents (jours non publiés par ENTSO-E, tolérés au chargement) : les mois concernés,
+    # incomplets, sont écartés de la calibration (jamais d'interpolation).
+    ym_all = h["year"] * 100 + h["month"]
+    h = h[~ym_all.isin(ym_all[h["price"].isna()].unique())]
     h["ym"] = h["year"] * 100 + h["month"]
     days_seen = h.groupby("ym")["date"].nunique()
     days_in_month = pd.Series({ym: pd.Period(year=ym // 100, month=ym % 100, freq="M").days_in_month
