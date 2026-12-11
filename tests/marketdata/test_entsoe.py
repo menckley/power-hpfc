@@ -150,3 +150,55 @@ def test_horaire_jour_non_publie_mois_anterieur():
                               date(2026, 11, 5), TZ, tolerate_last_month_gaps=True,
                               max_past_gap_days=1)
     assert len(h) == (31 + 5) * 24 + 1 - 2 * 24
+
+
+class DownClient:
+    """ENTSO-E indisponible (HTTP 599)."""
+
+    def query_day_ahead_prices(self, area, start, end, resolution="60min"):
+        raise RuntimeError("599 Server Error")
+
+
+def test_panne_entsoe_mois_passe_repris_de_l_archive(tmp_path):
+    kw = dict(root=str(tmp_path), market="FR", tolerate_last_month_gaps=True, max_past_gap_days=1)
+    args = ("FR", date(2026, 10, 1), date(2026, 12, 5), TZ)
+    class PastGapClient(FakeClient):
+        def query_day_ahead_prices(self, area, start, end, resolution="60min"):
+            s = super().query_day_ahead_prices(area, start, end, resolution)
+            return s if start.month == 12 else s.drop(s.index[2 * 96:3 * 96])
+
+    ok = load_day_ahead(PastGapClient(), *args, **kw)
+    # Octobre et novembre archivés avec un jour non publié (décembre complet) : la panne
+    # d'ENTSO-E ne bloque plus, le dernier mois étant complet dans l'archive
+    again = load_day_ahead(DownClient(), *args, **kw)
+    assert len(again) == len(ok)
+
+
+def test_panne_entsoe_sans_archive_reste_une_erreur(tmp_path):
+    with pytest.raises(DataNotFoundError):
+        load_day_ahead(DownClient(), "FR", date(2026, 10, 1), date(2026, 12, 5), TZ,
+                       root=str(tmp_path), market="FR", tolerate_last_month_gaps=True,
+                       max_past_gap_days=1)
+
+
+def test_panne_entsoe_dernier_mois_partiel_repris_de_l_archive(tmp_path):
+    kw = dict(root=str(tmp_path), market="FR", tolerate_last_month_gaps=True, max_past_gap_days=3)
+    load_day_ahead(FakeClient(), "FR", date(2026, 11, 1), date(2026, 12, 8), TZ, **kw)
+    # ENTSO-E en panne (400) alors qu'un jour de plus est demandé : le dernier jour manque, toléré
+    out = load_day_ahead_hourly(DownClient(), "FR", date(2026, 11, 1), date(2026, 12, 9), TZ, **kw)
+    assert len(out) == (30 + 8) * 24
+
+
+def test_panne_entsoe_dernier_mois_trop_ancien_reste_une_erreur(tmp_path):
+    kw = dict(root=str(tmp_path), market="FR", tolerate_last_month_gaps=True, max_past_gap_days=3)
+    load_day_ahead(FakeClient(), "FR", date(2026, 11, 1), date(2026, 12, 3), TZ, **kw)
+    with pytest.raises(DataNotFoundError):
+        load_day_ahead(DownClient(), "FR", date(2026, 11, 1), date(2026, 12, 9), TZ, **kw)
+
+
+def test_panne_entsoe_dernier_mois_strict_sans_tolerance(tmp_path):
+    load_day_ahead(FakeClient(), "FR", date(2026, 12, 1), date(2026, 12, 8), TZ,
+                   root=str(tmp_path), market="FR")
+    with pytest.raises(DataNotFoundError):
+        load_day_ahead(DownClient(), "FR", date(2026, 12, 1), date(2026, 12, 9), TZ,
+                       root=str(tmp_path), market="FR", max_past_gap_days=3)
