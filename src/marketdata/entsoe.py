@@ -86,6 +86,30 @@ def fetch_day_ahead(client, area: str, start: date, end: date, tz: str,
     return s
 
 
+def _archived_past_month(cached, month, is_last, tz, mtu_switch, max_past_gap_days,
+                         tolerate_last_month_gaps=False):
+    """Mois de l'archive, utilisable tel quel si ENTSO-E est indisponible.
+
+    Il doit ne manquer que des pas de jours non publiés (au plus `max_past_gap_days` jours
+    locaux) ; le dernier mois (en cours) n'est repris que si ses trous sont tolérés
+    (`tolerate_last_month_gaps`), les jours manquants étant retentés au prochain passage.
+    Tout autre écart donne None : l'erreur est conservée.
+    """
+    if cached is None or max_past_gap_days <= 0 or (is_last and not tolerate_last_month_gaps):
+        return None
+    s0, e0 = month
+    expected = expected_grid(s0, e0, tz, native_freq(s0, mtu_switch))
+    sub = cached[(cached.index >= expected[0]) & (cached.index <= expected[-1])]
+    lost = expected.difference(sub.index)
+    if not len(sub) or not len(lost) or lost.tz_convert(tz).normalize().nunique() > max_past_gap_days:
+        return None
+    try:
+        check_grid(sub, expected[expected.isin(sub.index)], f"archive {s0:%Y-%m}")
+    except DataNotFoundError:
+        return None
+    return sub
+
+
 def load_day_ahead(client, area: str, start: date, end: date, tz: str,
                    root: str | None = None, market: str | None = None,
                    mtu_switch: date = MTU_15MIN_START,
@@ -134,8 +158,18 @@ def load_day_ahead(client, area: str, start: date, end: date, tz: str,
         fetch_start = date(first.year, first.month, 1) if root is not None else first
         fetch_end = months[g[-1]][1]
         log.info("ENTSO-E : téléchargement %s -> %s", fetch_start, fetch_end)
-        fetched = fetch_day_ahead(client, area, fetch_start, fetch_end, tz, mtu_switch,
-                                  allow_gaps=True)
+        try:
+            fetched = fetch_day_ahead(client, area, fetch_start, fetch_end, tz, mtu_switch,
+                                      allow_gaps=True)
+        except DataNotFoundError as exc:
+            kept = _archived_past_month(archived.get(g[0]), months[g[0]], g == [len(months) - 1],
+                                        tz, mtu_switch, max_past_gap_days,
+                                        tolerate_last_month_gaps)
+            if kept is None:
+                raise
+            log.warning("ENTSO-E indisponible (%s) : mois %s repris de l'archive", exc, fetch_start)
+            parts[g[0]] = kept
+            continue
         # Pas absents du téléchargement : repris de l'archive du mois (jamais d'interpolation).
         old = archived.get(g[0])
         if old is not None:
