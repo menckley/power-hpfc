@@ -28,7 +28,7 @@ et-xmlfile==2.0.0
     # via openpyxl
 h11==0.16.0
     # via uvicorn
-holidays==0.110
+holidays==0.111
     # via power-hpfc
 idna==3.22
     # via
@@ -78,7 +78,7 @@ pillow==13.0.0
     # via streamlit
 plotly==7.2.0
     # via power-hpfc
-protobuf==7.37.0
+protobuf==7.37.1
     # via streamlit
 pyarrow==26.0.1
     # via
@@ -90,11 +90,11 @@ python-dateutil==4.0.0
     # via
     #   holidays
     #   pandas
-python-multipart==0.0.34
+python-multipart==0.0.37
     # via streamlit
 pytz==2026.6
     # via entsoe-py
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via power-hpfc
 referencing==0.37.0
     # via
@@ -111,9 +111,9 @@ rpds-py==2026.9.1
     #   referencing
 soupsieve==2.10 ; python_full_version < '3.11.5'
     # via beautifulsoup4
-soupsieve==4.1.5 ; python_full_version >= '3.11.5'
+soupsieve==4.1.6 ; python_full_version >= '3.11.5'
     # via beautifulsoup4
-starlette==1.10.0
+starlette==1.11.2
     # via streamlit
 streamlit==1.68.0
     # via power-hpfc
@@ -129,9 +129,9 @@ tzdata==2026.6
     # via
     #   pandas
     #   python-dateutil
-urllib3==2.8.0
+urllib3==2.8.1
     # via requests
-uvicorn==0.56.0
+uvicorn==0.58.0
     # via streamlit
 watchdog==7.1.1 ; sys_platform != 'darwin'
     # via streamlit
