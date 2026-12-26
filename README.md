@@ -228,6 +228,12 @@ La feuille de route du pricer (options, TBx, flexibilité, produits structurés�
 
 ## Exploitation
 
+### Contrôle de fraîcheur
+
+Le workflow « Fraîcheur de l'archive » échoue si la collecte quotidienne n'a pas réussi depuis 36 h, ou si le dépôt
+de données n'a reçu aucun commit depuis 6 jours. Un jour sans nouvelle séance EEX (dimanche, lundi, férié), un run
+réussi ne produit aucun commit : c'est normal.
+
 ### Reprise après l'échec du run quotidien
 
 1. Onglet **Actions** → run en échec → lire l'étape fautive (tableau des étapes dans la

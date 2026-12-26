@@ -7,14 +7,37 @@ on:
 
 permissions:
   contents: read
+  actions: read                 # lire les runs de la collecte quotidienne
 
+# La collecte ne commite que s'il y a du nouveau : sans séance EEX (dimanche, lundi, jours fériés),
+# un run réussi ne produit aucun commit. L'âge du dernier commit ne suffit donc pas à dire que la
+# collecte tourne. Deux contrôles :
+#   1. la collecte quotidienne a réussi il y a moins de 36 h ;
+#   2. l'archive a reçu un commit il y a moins de 6 jours (144 h), ce qui couvre Noël et Pâques.
+#      Au-delà, les runs réussissent peut-être mais plus rien n'arrive : à vérifier.
 jobs:
   fraicheur:
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
     steps:
-      - name: Vérifier que le dernier commit de power-hpfc-data a moins de 36 h
+      - name: Vérifier que la collecte quotidienne a réussi il y a moins de 36 h
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          date_run=$(gh api "repos/menckley/power-hpfc/actions/workflows/daily.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].run_started_at // empty')
+          if [ -z "$date_run" ]; then
+            echo "::error::Aucun run réussi de la collecte quotidienne (daily.yml) introuvable"
+            exit 1
+          fi
+          age_h=$(( ( $(date -u +%s) - $(date -u -d "$date_run" +%s) ) / 3600 ))
+          echo "Dernière collecte réussie : $date_run (il y a ${age_h} h)"
+          if [ "$age_h" -ge 36 ]; then
+            echo "::error::Collecte en panne : dernier run réussi il y a ${age_h} h (seuil 36 h). L'API EEX ne garde que ~45 jours."
+            exit 1
+          fi
+
+      - name: Vérifier que le dernier commit de power-hpfc-data a moins de 6 jours
         env:
           GH_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
         run: |
@@ -25,7 +48,7 @@ jobs:
           fi
           age_h=$(( ( $(date -u +%s) - $(date -u -d "$date_commit" +%s) ) / 3600 ))
           echo "Dernier commit : $date_commit (il y a ${age_h} h)"
-          if [ "$age_h" -ge 36 ]; then
-            echo "::error::Archive périmée : dernier commit il y a ${age_h} h (seuil 36 h). L'API EEX ne garde que ~45 jours."
+          if [ "$age_h" -ge 144 ]; then
+            echo "::error::Archive périmée : dernier commit il y a ${age_h} h (seuil 144 h). L'API EEX ne garde que ~45 jours."
             exit 1
           fi
