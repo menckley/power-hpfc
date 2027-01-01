@@ -199,7 +199,14 @@ def load_day_ahead(client, area: str, start: date, end: date, tz: str,
             hi = pd.Timestamp(e0 + timedelta(days=1), tz=tz).tz_convert("UTC")
             month_part = fetched[(fetched.index >= lo) & (fetched.index < hi)]
             if paths[i] is not None:
-                write_parquet(month_part, paths[i])
+                # Séance passée : la fenêtre s'arrête avant la fin de l'archive du mois, dont la
+                # suite est conservée dans le fichier (mais jamais renvoyée à l'appelant).
+                stored = month_part
+                if i in archived:
+                    later = archived[i][archived[i].index >= hi]
+                    if len(later):
+                        stored = pd.concat([month_part, later]).sort_index()
+                write_parquet(stored, paths[i])
             t0 = pd.Timestamp(s0, tz=tz).tz_convert("UTC")
             parts[i] = month_part[month_part.index >= t0]
     return pd.concat([parts[i] for i in range(len(months))]).sort_index()

@@ -202,3 +202,24 @@ def test_panne_entsoe_dernier_mois_strict_sans_tolerance(tmp_path):
     with pytest.raises(DataNotFoundError):
         load_day_ahead(DownClient(), "FR", date(2026, 12, 1), date(2026, 12, 9), TZ,
                        root=str(tmp_path), market="FR", max_past_gap_days=3)
+
+
+def test_seance_passee_conserve_les_jours_posterieurs_de_l_archive(tmp_path):
+    pytest.importorskip("pyarrow")
+    kw = dict(root=tmp_path, market="FR", tolerate_last_month_gaps=True)
+    path = tmp_path / "entsoe/day_ahead/market=FR/month=2026-11/day_ahead.parquet"
+    # Archive du mois jusqu'au 30, avec un jour non publié (le 21).
+    load_day_ahead(FakeClient(drop=slice(20 * 96, 21 * 96)), "FR", date(2026, 11, 1),
+                   date(2026, 11, 30), TZ, **kw)
+    before = pd.read_parquet(path)["price"]
+    # Séance passée (le 25) : le mois est retéléchargé du 1er au 25 seulement.
+    client = FakeClient(drop=slice(20 * 96, 21 * 96))
+    s = load_day_ahead(client, "FR", date(2026, 11, 1), date(2026, 11, 25), TZ, **kw)
+    assert client.calls == 1
+    assert len(s) == 24 * 96                                   # borné à la séance : 25 jours - le 21
+    assert s.index.max() < pd.Timestamp("2026-11-26", tz=TZ)
+    after = pd.read_parquet(path)["price"]
+    assert after.index.equals(before.index)                    # du 26 au 30 conservés, sans doublon
+    tail = after.index >= pd.Timestamp("2026-11-26", tz=TZ)
+    assert tail.sum() == 5 * 96
+    assert (after[tail].values == before[tail].values).all()
