@@ -113,30 +113,31 @@ Sens des dépendances, en détail :
 
 ## 2. Le run quotidien (GitHub Actions)
 
-Fichier `.github/workflows/daily.yml`. Déclenchement chaque jour à 05:00 UTC, soit 06:00 à Paris en hiver et
-07:00 en été. Il peut aussi être lancé à la main (*Run workflow*). `concurrency` empêche deux runs simultanés.
-Durée maximale : 90 minutes.
+Fichier `.github/workflows/daily.yml`. Déclenchement chaque jour à 02:00 UTC, soit 03:00 à Paris en hiver et
+04:00 en été ; GitHub démarre souvent les crons avec plusieurs heures de retard. Il peut aussi être lancé à la
+main (*Run workflow*). `concurrency` empêche deux runs simultanés. Durée maximale : 90 minutes.
+
+Ce workflow ne lance pas les tests : ils sont lancés par `ci.yml`, à chaque push et à chaque Pull Request.
 
 | Étape | Commande | Si elle échoue |
 |---|---|---|
 | 0. Code et données | `actions/checkout` du code, puis du dépôt privé `menckley/power-hpfc-data` dans `data/` (secret `DATA_REPO_TOKEN`) | le run s'arrête |
-| 1. Tests | `python -m pytest -q` | le run s'arrête : aucune courbe n'est produite avec du code qui ne passe pas ses tests |
-| 2. Courbe | `python -m hpfc.cli run --market FR` (secret `ENTSOE_API_KEY`) | le run s'arrête |
-| 3. €STR | `python -m hpfc.cli estr` | `continue-on-error` : rattrapé au run suivant, sans trou |
-| 4. Options EEX | `python -m hpfc.cli options --market FR` | `continue-on-error` |
-| 5. Précision | `python -m hpfc.cli accuracy --market FR` | `continue-on-error` |
-| 6. Archive | dans `data/` : `git add -A` puis commit « Archive HPFC FR AAAA-MM-JJ » et push **dans le dépôt de données**, seulement s'il y a du nouveau | — |
+| 1. Courbe | `python -m hpfc.cli run --market FR` (secret `ENTSOE_API_KEY`) | le run s'arrête |
+| 2. €STR | `python -m hpfc.cli estr` | `continue-on-error` : rattrapé au run suivant, sans trou |
+| 3. Options EEX | `python -m hpfc.cli options --market FR` | `continue-on-error` |
+| 4. Précision | `python -m hpfc.cli accuracy --market FR` | `continue-on-error` |
+| 5. Archive | dans `data/` : `git add -A` puis commit « Archive HPFC FR AAAA-MM-JJ » et push **dans le dépôt de données**, seulement s'il y a du nouveau | — |
 
-L'ordre compte. Les options ne sont archivées que pour des séances déjà couvertes par les futures (étape 2,
-voir §3.3). La précision relit les courbes et le spot que l'étape 2 vient d'archiver.
+L'ordre compte. Les options ne sont archivées que pour des séances déjà couvertes par les futures (étape 1,
+voir §3.3). La précision relit les courbes et le spot que l'étape 1 vient d'archiver.
 
 ---
 
 ## 3. Données de marché récupérées
 
 Règle commune à tout le dépôt : `marketdata.errors.DataNotFoundError`. Une donnée absente, incomplète ou
-incohérente arrête le traitement concerné avec un message explicite. **Aucune valeur n'est jamais
-inventée ni interpolée.**
+incohérente arrête le traitement concerné avec un message explicite, sauf les jours non publiés par ENTSO-E
+dans les limites décrites au §3.2. **Aucune valeur n'est jamais inventée ni interpolée.**
 
 ### 3.1 Settlements des futures EEX (`src/marketdata/eex.py`)
 
@@ -197,8 +198,17 @@ inventée ni interpolée.**
   - aucun NaN.
 
   La borne de fin incluse par entsoe-py est retirée.
+- **Jours non publiés par ENTSO-E** (`load_day_ahead`, dans le run quotidien). Les pas absents du
+  téléchargement sont d'abord repris de l'archive du mois. Ceux qui manquent encore sont tolérés :
+  - dans un mois passé, sur au plus `MAX_UNPUBLISHED_DAYS` = 3 jours locaux par mois (un jour compte dès qu'il
+    lui manque un pas) ; au-delà, erreur ;
+  - dans le dernier mois demandé (celui de la séance), sans cette limite.
+
+  Les heures incomplètes sont écartées, jamais interpolées, et les mois concernés sortent de la calibration
+  (§5.3).
 - **Agrégation horaire** (`to_hourly`). Moyenne arithmétique des 4 quarts d'heure. Une heure qui n'a pas
-  exactement 4 quarts d'heure est une erreur.
+  exactement 4 quarts d'heure est une erreur, sauf pour les jours non publiés ci-dessus : elle est alors
+  écartée.
 - **Archive** (`load_day_ahead`). Un fichier par mois au pas natif :
   `data/entsoe/day_ahead/market=FR/month=AAAA-MM/day_ahead.parquet`. Un mois en cache qui ne couvre pas la
   période demandée est retéléchargé depuis son premier jour. Les requêtes sont faites mois par mois : une
@@ -297,8 +307,9 @@ $$\text{HPFC}(h) = \underbrace{s_{\text{mois}}(h)}_{\text{saisonnalité}} + \und
 **Heures de calibration** (`calibration_months`) :
 - spot horaire jusqu'au jour de la séance ;
 - hors périodes exclues (`excluded_periods` : crise du 01/09/2021 au 30/06/2023) ;
-- **mois complets** seulement ;
-- un prix manquant est une erreur.
+- **mois complets** seulement : un mois auquel il manque un jour, ou un seul prix horaire (jour non publié par
+  ENTSO-E, §3.2), est écarté en entier, sans interpolation. Son année ne compte alors plus comme année complète
+  pour la saisonnalité.
 
 Pour chaque heure, on calcule l'écart à la moyenne de son mois : `dev = prix − moyenne du mois`.
 
@@ -561,8 +572,9 @@ Contrôles à la lecture (`HPFCConfig.validate`) :
 
 ## 12. Règles transverses et limites
 
-- **Aucune donnée inventée.** Toute absence arrête le calcul concerné avec un message. Les étapes secondaires du
-  workflow (€STR, options, précision) n'empêchent jamais l'archivage de la courbe.
+- **Aucune donnée inventée.** Toute absence arrête le calcul concerné avec un message (exception : les jours non
+  publiés par ENTSO-E, §3.2). Les étapes secondaires du workflow (€STR, options, précision) n'empêchent jamais
+  l'archivage de la courbe.
 - **Traçabilité.** Chaque courbe porte le commit du code, l'empreinte de la configuration et tous ses
   diagnostics. Chaque séance de settlements reste archivée telle que reçue.
 - **APIs non documentées.** Les requêtes `table-data` d'eex.com peuvent changer sans préavis. Leur historique
