@@ -72,4 +72,8 @@ jobs:
           git diff --exit-code requirements-ci.txt app/requirements.txt
 
       - name: Audit des vulnérabilités connues (pip-audit)
-        run: pip-audit -r requirements-ci.txt --no-deps --disable-pip
+        # Exception CVE-2026-137940 (pillow 13.0.0) : aucune version corrigée sur PyPI, et le dépôt
+        # n'utilise pas ImageMath (Pillow est une dépendance transitive).
+        # À retirer dès que pillow 13.1.0 est sur PyPI : uv lock --upgrade-package pillow,
+        # puis régénérer les deux fichiers requirements.
+        run: pip-audit -r requirements-ci.txt --no-deps --disable-pip --ignore-vuln CVE-2026-137940
